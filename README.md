@@ -115,7 +115,7 @@ Files named like `Contact(00918341582042)_20261226095132.mp3` display as the con
 
 ## Supported audio formats
 
-MP3, WAV, M4A, AAC, OGG, Opus, FLAC, WebM, AMR, 3GA, 3GP, CAF, and WMA. All listed recordings can be downloaded; in-browser playback depends on the audio codec your browser supports. Preview links are generated per request and expire after 15 minutes.
+MP3, WAV, M4A, AAC, OGG, Opus, FLAC, WebM, AMR, AWB, 3GA, 3GP, CAF, and WMA. All listed recordings can be downloaded; in-browser playback depends on the audio codec your browser supports. Preview links are generated per request and expire after 15 minutes.
 
 ## Scripts
 
