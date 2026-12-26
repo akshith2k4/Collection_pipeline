@@ -50,7 +50,9 @@ import type {
   TranscriptionRecord,
 } from "@/lib/types";
 
-const PAGE_SIZE = 10;
+const PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
+type PageSize = (typeof PAGE_SIZE_OPTIONS)[number];
+const DEFAULT_PAGE_SIZE: PageSize = 10;
 
 type SortKey = "newest" | "oldest" | "name" | "size";
 
@@ -628,6 +630,7 @@ export function LibraryApp() {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortKey>("newest");
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<PageSize>(DEFAULT_PAGE_SIZE);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
 
   const searchRef = useRef<HTMLInputElement>(null);
@@ -754,6 +757,11 @@ export function LibraryApp() {
     setPage(1);
   }
 
+  function changePageSize(next: PageSize) {
+    setPageSize(next);
+    setPage(1);
+  }
+
   function clearSearch() {
     setQuery("");
     setPage(1);
@@ -871,11 +879,11 @@ export function LibraryApp() {
     return next.map((entry) => entry.file);
   }, [filteredFiles, sort]);
 
-  const totalPages = Math.max(1, Math.ceil(sortedFiles.length / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(sortedFiles.length / pageSize));
   const currentPage = Math.min(page, totalPages);
   const pageFiles = sortedFiles.slice(
-    (currentPage - 1) * PAGE_SIZE,
-    currentPage * PAGE_SIZE,
+    (currentPage - 1) * pageSize,
+    currentPage * pageSize,
   );
   const selectedFile = selectedKey
     ? (files.find((file) => file.key === selectedKey) ?? null)
@@ -885,8 +893,8 @@ export function LibraryApp() {
   );
 
   const startIndex =
-    sortedFiles.length === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1;
-  const endIndex = Math.min(currentPage * PAGE_SIZE, sortedFiles.length);
+    sortedFiles.length === 0 ? 0 : (currentPage - 1) * pageSize + 1;
+  const endIndex = Math.min(currentPage * pageSize, sortedFiles.length);
   const hasActiveFilters = query.trim().length > 0;
   const isBusy = refreshing || status === "loading";
 
@@ -1175,17 +1183,47 @@ export function LibraryApp() {
                         ))}
                       </ul>
 
-                      <div className="flex items-center justify-between gap-3 border-t border-line px-4 py-3.5 sm:px-5">
-                        <p className="min-w-0 truncate text-xs text-muted">
-                          Showing{" "}
-                          <span className="font-medium tabular-nums text-ink-soft">
-                            {startIndex}–{endIndex}
-                          </span>{" "}
-                          of{" "}
-                          <span className="font-medium tabular-nums text-ink-soft">
-                            {formatNumber(sortedFiles.length)}
-                          </span>
-                        </p>
+                      <div className="flex flex-col gap-3 border-t border-line px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                          <p className="min-w-0 truncate text-xs text-muted">
+                            Showing{" "}
+                            <span className="font-medium tabular-nums text-ink-soft">
+                              {startIndex}–{endIndex}
+                            </span>{" "}
+                            of{" "}
+                            <span className="font-medium tabular-nums text-ink-soft">
+                              {formatNumber(sortedFiles.length)}
+                            </span>
+                          </p>
+
+                          <label className="flex shrink-0 items-center gap-1.5 text-xs text-muted">
+                            <span>Per page</span>
+                            <span className="relative">
+                              <select
+                                value={pageSize}
+                                onChange={(event) =>
+                                  changePageSize(
+                                    Number(event.target.value) as PageSize,
+                                  )
+                                }
+                                aria-label="Recordings per page"
+                                className="h-8 appearance-none rounded-lg border border-line bg-bg pl-2.5 pr-7 text-xs font-medium text-ink-soft transition hover:border-line-strong focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/15"
+                              >
+                                {PAGE_SIZE_OPTIONS.map((option) => (
+                                  <option key={option} value={option}>
+                                    {option}
+                                  </option>
+                                ))}
+                              </select>
+                              <CaretDown
+                                size={11}
+                                weight="bold"
+                                aria-hidden="true"
+                                className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted"
+                              />
+                            </span>
+                          </label>
+                        </div>
 
                         {totalPages > 1 ? (
                           <div className="flex shrink-0 items-center gap-1.5">
