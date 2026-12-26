@@ -4,8 +4,6 @@ import { apiErrorResponse } from "@/lib/api-error";
 import { createSignedFileUrl } from "@/lib/s3";
 import type { ApiErrorBody } from "@/lib/types";
 
-export const runtime = "nodejs";
-
 interface SignedUrlSuccess {
   url: string;
   expiresIn: number;

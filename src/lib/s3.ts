@@ -8,19 +8,10 @@ import {
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 import type {
-  FileCategory,
   FilesResponse,
-  PreviewKind,
   StorageInfo,
   StoredFile,
 } from "@/lib/types";
-
-const REQUIRED_ENV = [
-  "S3_BUCKET",
-  "S3_REGION",
-  "S3_ACCESS_KEY_ID",
-  "S3_SECRET_ACCESS_KEY",
-] as const;
 
 const SIGNED_URL_TTL_SECONDS = 15 * 60;
 
@@ -42,81 +33,6 @@ const AUDIO_EXTENSIONS = new Set([
   "wma",
 ]);
 
-const AUDIO_PREVIEW_EXTENSIONS = new Set([
-  "mp3",
-  "wav",
-  "wave",
-  "m4a",
-  "aac",
-  "ogg",
-  "oga",
-  "opus",
-  "flac",
-  "webm",
-  "amr",
-  "3ga",
-  "3gp",
-  "caf",
-]);
-
-const IMAGE_EXTENSIONS = new Set([
-  "jpg",
-  "jpeg",
-  "png",
-  "gif",
-  "webp",
-  "avif",
-  "bmp",
-  "svg",
-  "heic",
-  "heif",
-  "tif",
-  "tiff",
-]);
-
-const IMAGE_PREVIEW_EXTENSIONS = new Set([
-  "jpg",
-  "jpeg",
-  "png",
-  "gif",
-  "webp",
-  "avif",
-  "bmp",
-]);
-
-const DOCUMENT_EXTENSIONS = new Set([
-  "pdf",
-  "doc",
-  "docx",
-  "txt",
-  "rtf",
-  "csv",
-  "xls",
-  "xlsx",
-  "ppt",
-  "pptx",
-  "md",
-  "json",
-  "xml",
-  "log",
-  "odt",
-  "ods",
-]);
-
-const VIDEO_EXTENSIONS = new Set([
-  "mp4",
-  "mov",
-  "m4v",
-  "mkv",
-  "avi",
-  "wmv",
-  "flv",
-  "mpeg",
-  "mpg",
-]);
-
-const VIDEO_PREVIEW_EXTENSIONS = new Set(["mp4", "mov", "m4v"]);
-
 const CONTENT_TYPES: Record<string, string> = {
   mp3: "audio/mpeg",
   wav: "audio/wav",
@@ -133,42 +49,6 @@ const CONTENT_TYPES: Record<string, string> = {
   "3gp": "audio/3gpp",
   caf: "audio/x-caf",
   wma: "audio/x-ms-wma",
-  pdf: "application/pdf",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  png: "image/png",
-  gif: "image/gif",
-  webp: "image/webp",
-  avif: "image/avif",
-  bmp: "image/bmp",
-  svg: "image/svg+xml",
-  heic: "image/heic",
-  heif: "image/heif",
-  tif: "image/tiff",
-  tiff: "image/tiff",
-  mp4: "video/mp4",
-  mov: "video/quicktime",
-  m4v: "video/mp4",
-  mkv: "video/x-matroska",
-  avi: "video/x-msvideo",
-  wmv: "video/x-ms-wmv",
-  mpeg: "video/mpeg",
-  mpg: "video/mpeg",
-  flv: "video/x-flv",
-  doc: "application/msword",
-  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  xls: "application/vnd.ms-excel",
-  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  ppt: "application/vnd.ms-powerpoint",
-  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  txt: "text/plain; charset=utf-8",
-  md: "text/plain; charset=utf-8",
-  csv: "text/csv; charset=utf-8",
-  json: "application/json",
-  xml: "application/xml",
-  rtf: "application/rtf",
-  odt: "application/vnd.oasis.opendocument.text",
-  ods: "application/vnd.oasis.opendocument.spreadsheet",
 };
 
 interface StorageConfig {
@@ -281,27 +161,6 @@ function extensionFor(name: string): string {
   return /^[a-z0-9]{1,10}$/.test(extension) ? extension : "";
 }
 
-function categoryFor(extension: string): FileCategory {
-  if (AUDIO_EXTENSIONS.has(extension)) return "audio";
-  if (IMAGE_EXTENSIONS.has(extension)) return "image";
-  if (DOCUMENT_EXTENSIONS.has(extension)) return "document";
-  if (VIDEO_EXTENSIONS.has(extension)) return "video";
-  return "other";
-}
-
-function previewKindFor(
-  extension: string,
-  category: FileCategory,
-): PreviewKind | null {
-  if (AUDIO_PREVIEW_EXTENSIONS.has(extension)) return "audio";
-  if (category === "image" && IMAGE_PREVIEW_EXTENSIONS.has(extension)) {
-    return "image";
-  }
-  if (extension === "pdf") return "pdf";
-  if (VIDEO_PREVIEW_EXTENSIONS.has(extension)) return "video";
-  return null;
-}
-
 function toStoredFile(
   item: {
     Key?: string;
@@ -320,7 +179,8 @@ function toStoredFile(
   const segments = relative.split("/");
   const name = segments.pop() || key;
   const extension = extensionFor(name);
-  const category = categoryFor(extension);
+  if (!AUDIO_EXTENSIONS.has(extension)) return null;
+
   const modified =
     item.LastModified instanceof Date &&
     !Number.isNaN(item.LastModified.getTime())
@@ -331,9 +191,7 @@ function toStoredFile(
     key,
     name,
     folder: segments.join("/"),
-    extension: extension ? extension.toUpperCase() : "FILE",
-    category,
-    previewKind: previewKindFor(extension, category),
+    extension: extension.toUpperCase(),
     size: typeof item.Size === "number" ? item.Size : 0,
     lastModified: modified,
     etag: item.ETag ? item.ETag.replace(/^"|"$/g, "") : null,
@@ -405,7 +263,7 @@ function contentDisposition(
       .normalize("NFKD")
       .replace(/[^\x20-\x7e]/g, "_")
       .replace(/["\\]/g, "_")
-      .trim() || "file";
+      .trim() || "recording";
 
   const encoded = encodeURIComponent(filename).replace(
     /['()*]/g,
@@ -423,21 +281,33 @@ export async function createSignedFileUrl(
   const config = readConfig();
 
   if (!key || key.length > 1024 || key.includes("\0")) {
-    throw new StorageError("INVALID_KEY", "A valid file key is required.", 400);
+    throw new StorageError(
+      "INVALID_KEY",
+      "A valid recording key is required.",
+      400,
+    );
   }
 
   if (config.prefix && !key.startsWith(config.prefix)) {
     throw new StorageError(
       "INVALID_KEY",
-      "That file is outside the configured S3 prefix.",
+      "That recording is outside the configured S3 prefix.",
       400,
     );
   }
 
   try {
     const client = createClient(config);
-    const name = key.split("/").pop() || "file";
+    const name = key.split("/").pop() || "recording";
     const extension = extensionFor(name);
+    if (!AUDIO_EXTENSIONS.has(extension)) {
+      throw new StorageError(
+        "INVALID_KEY",
+        "Only audio recordings can be opened.",
+        400,
+      );
+    }
+
     const contentType = CONTENT_TYPES[extension];
 
     const command = new GetObjectCommand({
@@ -529,11 +399,7 @@ export function toStorageError(error: unknown): StorageError {
       "ENOTFOUND",
       "ETIMEDOUT",
       "EAI_AGAIN",
-    ].includes(code) ||
-    ([...["ECONNREFUSED", "ENOTFOUND", "ETIMEDOUT", "EAI_AGAIN"]].includes(
-      candidate?.code ?? "",
-    ) &&
-      !candidate?.Code)
+    ].includes(code)
   ) {
     return new StorageError(
       "UNREACHABLE",

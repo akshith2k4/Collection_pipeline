@@ -1,16 +1,8 @@
-export type FileCategory = "audio" | "document" | "image" | "video" | "other";
-
-export type PreviewKind = "audio" | "image" | "pdf" | "video";
-
-export type Section = "all" | FileCategory;
-
 export interface StoredFile {
   key: string;
   name: string;
   folder: string;
   extension: string;
-  category: FileCategory;
-  previewKind: PreviewKind | null;
   size: number;
   lastModified: string;
   etag: string | null;
