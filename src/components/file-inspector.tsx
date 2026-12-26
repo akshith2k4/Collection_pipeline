@@ -8,6 +8,7 @@ import {
   DownloadSimple,
   ShieldCheck,
   WarningCircle,
+  Waveform,
   X,
 } from "@phosphor-icons/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -23,7 +24,14 @@ import {
   formatRecordingDateTime,
   parseRecording,
 } from "@/lib/recording";
-import type { StorageInfo, StoredFile } from "@/lib/types";
+import { isTranscriptionRecord } from "@/lib/transcription/records";
+import type {
+  StorageInfo,
+  StoredFile,
+  TranscriptionRecord,
+} from "@/lib/types";
+
+const TRANSCRIPTION_POLL_MS = 4000;
 
 function readApiMessage(payload: unknown): string | null {
   if (!payload || typeof payload !== "object") return null;
@@ -37,6 +45,12 @@ function readSignedUrl(payload: unknown): string | null {
   if (!payload || typeof payload !== "object") return null;
   const url = (payload as { url?: unknown }).url;
   return typeof url === "string" && url ? url : null;
+}
+
+function readTranscription(payload: unknown): TranscriptionRecord | null {
+  if (!payload || typeof payload !== "object") return null;
+  const candidate = (payload as { transcription?: unknown }).transcription;
+  return isTranscriptionRecord(candidate) ? candidate : null;
 }
 
 interface MetaRowProps {
@@ -58,12 +72,16 @@ function MetaRow({ label, children }: MetaRowProps) {
 interface FileInspectorProps {
   file: StoredFile;
   storage: StorageInfo;
+  transcription: TranscriptionRecord | null;
+  onTranscriptionChange: (record: TranscriptionRecord) => void;
   onClose: () => void;
 }
 
 export function FileInspector({
   file,
   storage,
+  transcription,
+  onTranscriptionChange,
   onClose,
 }: FileInspectorProps) {
   const dialogRef = useRef<HTMLElement>(null);
@@ -88,6 +106,14 @@ export function FileInspector({
   const [copyState, setCopyState] = useState<"idle" | "copied" | "error">(
     "idle",
   );
+
+  const [transcriptionSubmitting, setTranscriptionSubmitting] = useState(false);
+  const [transcriptionRequestError, setTranscriptionRequestError] = useState<
+    string | null
+  >(null);
+  const transcriptionActive =
+    transcription?.status === "pending" ||
+    transcription?.status === "processing";
 
   useEffect(() => {
     if (!window.matchMedia("(max-width: 1535px)").matches) return;
@@ -192,6 +218,64 @@ export function FileInspector({
     return () => controller.abort();
   }, [file.key, previewAttempt]);
 
+  useEffect(() => {
+    if (!transcriptionActive) return;
+
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    async function poll() {
+      try {
+        const response = await fetch(
+          `/api/transcriptions?key=${encodeURIComponent(file.key)}`,
+          { cache: "no-store", signal: controller.signal },
+        );
+        const payload: unknown = await response.json().catch(() => null);
+
+        if (controller.signal.aborted) return;
+
+        if (!response.ok) {
+          setTranscriptionRequestError(
+            readApiMessage(payload) ??
+              "Could not refresh the transcription status.",
+          );
+        } else {
+          const record = readTranscription(payload);
+          if (!record) {
+            setTranscriptionRequestError(
+              "The transcription status response was unexpected.",
+            );
+          } else {
+            setTranscriptionRequestError(null);
+            onTranscriptionChange(record);
+          }
+        }
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setTranscriptionRequestError(
+          error instanceof Error && error.name === "TimeoutError"
+            ? "The transcription status check timed out. Retrying..."
+            : "Could not refresh the transcription status. Retrying...",
+        );
+      } finally {
+        if (!controller.signal.aborted) {
+          timer = setTimeout(() => {
+            void poll();
+          }, TRANSCRIPTION_POLL_MS);
+        }
+      }
+    }
+
+    timer = setTimeout(() => {
+      void poll();
+    }, TRANSCRIPTION_POLL_MS);
+
+    return () => {
+      controller.abort();
+      if (timer) clearTimeout(timer);
+    };
+  }, [file.key, onTranscriptionChange, transcriptionActive]);
+
   useEffect(
     () => () => {
       if (copyTimer.current) clearTimeout(copyTimer.current);
@@ -252,6 +336,46 @@ export function FileInspector({
           : "The download could not be started.",
       );
       setDownloadState("error");
+    }
+  }
+
+  async function transcribeRecording(force: boolean) {
+    if (transcriptionSubmitting || transcriptionActive) return;
+
+    setTranscriptionSubmitting(true);
+    setTranscriptionRequestError(null);
+
+    try {
+      const response = await fetch("/api/transcriptions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key: file.key, ...(force ? { force } : {}) }),
+        cache: "no-store",
+      });
+      const payload: unknown = await response.json().catch(() => null);
+
+      if (!response.ok) {
+        throw new Error(
+          readApiMessage(payload) ??
+            "The transcription could not be started.",
+        );
+      }
+
+      const record = readTranscription(payload);
+      if (!record) {
+        throw new Error("The transcription response was unexpected.");
+      }
+
+      setTranscriptionRequestError(null);
+      onTranscriptionChange(record);
+    } catch (error) {
+      setTranscriptionRequestError(
+        error instanceof Error
+          ? error.message
+          : "The transcription could not be started.",
+      );
+    } finally {
+      setTranscriptionSubmitting(false);
     }
   }
 
@@ -428,6 +552,111 @@ export function FileInspector({
                 </p>
               ) : null}
             </div>
+
+            <section
+              aria-label="Transcription"
+              className="rounded-2xl border border-line bg-bg p-4"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h3 className="font-mono text-[10px] font-medium uppercase tracking-[0.18em] text-muted">
+                    Transcription
+                  </h3>
+                  <p className="mt-1.5 text-xs leading-relaxed text-muted">
+                    {transcription?.status === "pending"
+                      ? "Waiting for the transcription job to start."
+                      : transcription?.status === "processing"
+                        ? "Transcribing this recording. Longer calls can take a few minutes."
+                        : transcription?.status === "completed"
+                          ? "Transcript ready."
+                          : transcription?.status === "failed"
+                            ? "The last transcription attempt failed."
+                            : "Generate a transcript for this recording."}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void transcribeRecording(
+                      transcription?.status === "completed",
+                    )
+                  }
+                  disabled={transcriptionSubmitting || transcriptionActive}
+                  className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-full bg-accent px-3 text-xs font-semibold text-on-accent transition hover:bg-accent-hover disabled:cursor-wait disabled:opacity-65"
+                >
+                  {transcriptionSubmitting || transcriptionActive ? (
+                    <CircleNotch
+                      size={14}
+                      className="animate-spin"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Waveform size={14} weight="bold" aria-hidden="true" />
+                  )}
+                  {transcriptionSubmitting
+                    ? "Starting..."
+                    : transcriptionActive
+                      ? "Transcribing..."
+                      : transcription?.status === "completed"
+                        ? "Transcribe again"
+                        : transcription?.status === "failed"
+                          ? "Try again"
+                          : "Transcribe"}
+                </button>
+              </div>
+
+              {transcriptionRequestError ? (
+                <p
+                  role="alert"
+                  className="mt-3 flex items-start gap-1.5 text-xs leading-relaxed text-danger"
+                >
+                  <WarningCircle
+                    size={15}
+                    className="mt-px shrink-0"
+                    aria-hidden="true"
+                  />
+                  {transcriptionRequestError}
+                </p>
+              ) : null}
+
+              {transcription?.status === "failed" &&
+              transcription.errorMessage ? (
+                <p
+                  role="alert"
+                  className="mt-3 flex items-start gap-1.5 text-xs leading-relaxed text-danger"
+                >
+                  <WarningCircle
+                    size={15}
+                    className="mt-px shrink-0"
+                    aria-hidden="true"
+                  />
+                  {transcription.errorMessage}
+                </p>
+              ) : null}
+
+              {transcription?.status === "completed" ? (
+                <>
+                  <div className="mt-3 border-t border-line pt-3">
+                    <p className="whitespace-pre-wrap text-sm leading-relaxed text-ink [overflow-wrap:anywhere]">
+                      {transcription.transcript?.trim()
+                        ? transcription.transcript
+                        : "No speech detected in this recording."}
+                    </p>
+                  </div>
+                  <p className="mt-3 font-mono text-[10px] uppercase tracking-[0.12em] text-faint">
+                    {transcription.provider} · {transcription.model}
+                    {transcription.languageCode
+                      ? ` · ${transcription.languageCode}`
+                      : ""}
+                  </p>
+                  {transcription.completedAt ? (
+                    <p className="mt-1 text-[11px] text-faint">
+                      Completed {formatRelative(transcription.completedAt)}
+                    </p>
+                  ) : null}
+                </>
+              ) : null}
+            </section>
 
             <section aria-label="Recording metadata">
               <h3 className="font-mono text-[10px] font-medium uppercase tracking-[0.18em] text-muted">

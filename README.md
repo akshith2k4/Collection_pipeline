@@ -1,8 +1,8 @@
 # Call Archive
 
-A private Next.js dashboard for call recordings stored in an Amazon S3 bucket. It decodes call-recorder filenames into contacts, formatted phone numbers, and call times, then supports searching and sorting by those details, secure in-browser playback, and original-file downloads. Non-audio objects in the bucket are ignored.
+A private Next.js dashboard for call recordings stored in an Amazon S3 bucket. It decodes call-recorder filenames into contacts, formatted phone numbers, and call times, then supports searching and sorting by those details, secure in-browser playback, original-file downloads, and on-demand speech-to-text transcription. Non-audio objects in the bucket are ignored.
 
-S3 credentials are read only in server-side code. The browser receives metadata and short-lived presigned URLs, never the bucket keys.
+S3 remains the source of truth for recordings and file metadata; the app never copies audio into Postgres. Only transcription records (keyed by S3 object key) are stored in Neon Postgres, and audio bytes are passed to the configured speech-to-text provider only when a user starts a transcription. S3, database, and provider credentials are read only in server-side code. The browser receives metadata and short-lived presigned URLs, never the bucket keys.
 
 ## Setup
 
@@ -32,11 +32,27 @@ S3 credentials are read only in server-side code. The browser receives metadata 
    S3_ENDPOINT=
    S3_FORCE_PATH_STYLE=false
    S3_SESSION_TOKEN=
+
+   DATABASE_URL=postgresql://user:password@host-pooler/database?sslmode=require
+   DATABASE_URL_UNPOOLED=postgresql://user:password@host/database?sslmode=require
+
+   STT_PROVIDER=sarvam
+   SARVAM_API_KEY=your-sarvam-api-key
+   SARVAM_STT_MODEL=saaras:v4
+   SARVAM_STT_LANGUAGE_CODE=unknown
    ```
 
    Do not prefix any of these with `NEXT_PUBLIC_`.
 
-4. Start the dashboard:
+4. Apply the database migration:
+
+   ```bash
+   npm run db:migrate
+   ```
+
+   This uses `DATABASE_URL_UNPOOLED` when present and creates the transcription table.
+
+5. Start the dashboard:
 
    ```bash
    npm run dev
@@ -56,6 +72,18 @@ S3 credentials are read only in server-side code. The browser receives metadata 
 | `S3_ENDPOINT` | No | Custom endpoint for S3-compatible storage such as MinIO, R2, or Wasabi. |
 | `S3_FORCE_PATH_STYLE` | No | Set `true` if your S3-compatible provider requires path-style URLs. |
 | `S3_SESSION_TOKEN` | No | Session token when using temporary STS credentials. |
+| `DATABASE_URL` | Yes for transcription | Pooled Neon Postgres connection URL used by the app. |
+| `DATABASE_URL_UNPOOLED` | No | Direct connection URL used by `npm run db:migrate`; falls back to `DATABASE_URL`. |
+| `STT_PROVIDER` | No | Transcription provider ID; defaults to `sarvam`. |
+| `SARVAM_API_KEY` | Yes for Sarvam | Server-side Sarvam API subscription key. |
+| `SARVAM_STT_MODEL` | No | Sarvam batch model; defaults to `saaras:v4`. |
+| `SARVAM_STT_LANGUAGE_CODE` | No | BCP-47 language code or `unknown` for auto-detection. |
+
+## Transcription
+
+Select a recording, open its details, and click **Transcribe**. The server downloads the audio from S3, submits it to the Sarvam Batch speech-to-text API, and stores the job status and transcript in Neon. While a job is active, the details panel polls the server for updates. Failed jobs can be retried, and completed recordings can be transcribed again.
+
+Sarvam Batch is used for every recording so calls up to two hours long are supported. Starting a transcription sends the recording to Sarvam; only the resulting transcription metadata and text are stored in Neon. Deleting rows from `transcriptions` has no effect on the audio objects in S3.
 
 ## IAM permissions
 
@@ -97,6 +125,7 @@ npm run build      # production build
 npm run start      # production server
 npm run lint       # ESLint
 npm run typecheck  # TypeScript
+npm run db:migrate # apply Neon migrations
 ```
 
 ## Deploying safely

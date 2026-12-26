@@ -15,10 +15,30 @@ export interface StorageInfo {
   prefix: string;
 }
 
+export type TranscriptionStatus =
+  | "pending"
+  | "processing"
+  | "completed"
+  | "failed";
+
+export interface TranscriptionRecord {
+  key: string;
+  status: TranscriptionStatus;
+  provider: string;
+  model: string;
+  languageCode: string | null;
+  transcript: string | null;
+  errorMessage: string | null;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+}
+
 export interface FilesResponse {
   files: StoredFile[];
   storage: StorageInfo;
   fetchedAt: string;
+  transcriptions: Record<string, TranscriptionRecord>;
 }
 
 export interface ApiErrorBody {

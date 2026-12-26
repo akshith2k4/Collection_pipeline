@@ -199,7 +199,9 @@ function toStoredFile(
   };
 }
 
-export async function listStoredFiles(): Promise<FilesResponse> {
+export async function listStoredFiles(): Promise<
+  Omit<FilesResponse, "transcriptions">
+> {
   const config = readConfig();
 
   try {
@@ -274,12 +276,10 @@ function contentDisposition(
   return `${disposition}; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }
 
-export async function createSignedFileUrl(
+function inspectRecordingKey(
+  config: StorageConfig,
   key: string,
-  disposition: "inline" | "attachment",
-): Promise<{ url: string; expiresIn: number }> {
-  const config = readConfig();
-
+): { name: string; contentType: string | undefined } {
   if (!key || key.length > 1024 || key.includes("\0")) {
     throw new StorageError(
       "INVALID_KEY",
@@ -296,19 +296,88 @@ export async function createSignedFileUrl(
     );
   }
 
+  const name = key.split("/").pop() || "recording";
+  const extension = extensionFor(name);
+  if (!AUDIO_EXTENSIONS.has(extension)) {
+    throw new StorageError(
+      "INVALID_KEY",
+      "Only audio recordings can be opened.",
+      400,
+    );
+  }
+
+  return { name, contentType: CONTENT_TYPES[extension] };
+}
+
+export interface StoredRecordingObject {
+  file: StoredFile;
+  contentType: string;
+  audio: Uint8Array;
+}
+
+export async function getStoredRecording(
+  key: string,
+): Promise<StoredRecordingObject> {
+  const config = readConfig();
+  const { contentType } = inspectRecordingKey(config, key);
+
   try {
     const client = createClient(config);
-    const name = key.split("/").pop() || "recording";
-    const extension = extensionFor(name);
-    if (!AUDIO_EXTENSIONS.has(extension)) {
+    const response = await client.send(
+      new GetObjectCommand({
+        Bucket: config.bucket,
+        Key: key,
+      }),
+    );
+
+    if (!response.Body) {
+      throw new StorageError(
+        "S3_ERROR",
+        "S3 returned an empty recording.",
+        502,
+      );
+    }
+
+    const audio = await response.Body.transformToByteArray();
+    const file = toStoredFile(
+      {
+        Key: key,
+        Size: response.ContentLength ?? audio.byteLength,
+        LastModified: response.LastModified,
+        ETag: response.ETag,
+        StorageClass: response.StorageClass,
+      },
+      config.prefix,
+    );
+
+    if (!file) {
       throw new StorageError(
         "INVALID_KEY",
-        "Only audio recordings can be opened.",
+        "Only audio recordings can be transcribed.",
         400,
       );
     }
 
-    const contentType = CONTENT_TYPES[extension];
+    return {
+      file,
+      contentType:
+        contentType ?? response.ContentType ?? "application/octet-stream",
+      audio,
+    };
+  } catch (error) {
+    throw toStorageError(error);
+  }
+}
+
+export async function createSignedFileUrl(
+  key: string,
+  disposition: "inline" | "attachment",
+): Promise<{ url: string; expiresIn: number }> {
+  const config = readConfig();
+  const { name, contentType } = inspectRecordingKey(config, key);
+
+  try {
+    const client = createClient(config);
 
     const command = new GetObjectCommand({
       Bucket: config.bucket,
@@ -339,6 +408,14 @@ export function toStorageError(error: unknown): StorageError {
 
   const code = candidate?.name ?? candidate?.Code ?? candidate?.code ?? "";
   const httpStatus = candidate?.$metadata?.httpStatusCode;
+
+  if (code === "NoSuchKey") {
+    return new StorageError(
+      "FILE_NOT_FOUND",
+      "The recording was not found in the bucket. Refresh the library and try again.",
+      404,
+    );
+  }
 
   if (
     code === "NoSuchBucket" ||

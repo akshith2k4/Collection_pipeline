@@ -16,6 +16,7 @@ import {
   X,
 } from "@phosphor-icons/react";
 import {
+  useCallback,
   useDeferredValue,
   useEffect,
   useMemo,
@@ -39,10 +40,14 @@ import {
   formatRecordingDateTime,
   parseRecording,
 } from "@/lib/recording";
+import {
+  isTranscriptionsMap,
+} from "@/lib/transcription/records";
 import type {
   FilesResponse,
   StorageInfo,
   StoredFile,
+  TranscriptionRecord,
 } from "@/lib/types";
 
 const PAGE_SIZE = 10;
@@ -100,7 +105,8 @@ function isFilesResponse(value: unknown): value is FilesResponse {
     !Array.isArray(value.files) ||
     !value.files.every(isStoredFile) ||
     !isRecord(value.storage) ||
-    typeof value.fetchedAt !== "string"
+    typeof value.fetchedAt !== "string" ||
+    !isTranscriptionsMap(value.transcriptions)
   ) {
     return false;
   }
@@ -278,10 +284,17 @@ interface FileRowProps {
   file: StoredFile;
   index: number;
   selected: boolean;
+  transcription?: TranscriptionRecord;
   onSelect: (key: string) => void;
 }
 
-function FileRow({ file, index, selected, onSelect }: FileRowProps) {
+function FileRow({
+  file,
+  index,
+  selected,
+  transcription,
+  onSelect,
+}: FileRowProps) {
   const recording = parseRecording(file.name);
   const showPhone = Boolean(recording.contactName && recording.phoneNumber);
   const timingLabel = recording.recordedAt
@@ -339,6 +352,23 @@ function FileRow({ file, index, selected, onSelect }: FileRowProps) {
             <span className="hidden shrink-0 tabular-nums sm:inline">
               {formatBytes(file.size)}
             </span>
+            {transcription ? (
+              <span
+                className={`inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 font-mono text-[9px] font-medium uppercase tracking-[0.1em] ${
+                  transcription.status === "completed"
+                    ? "bg-success-soft text-success"
+                    : transcription.status === "failed"
+                      ? "bg-danger-soft text-danger"
+                      : "bg-accent-soft text-accent"
+                }`}
+              >
+                {transcription.status === "completed"
+                  ? "Transcribed"
+                  : transcription.status === "failed"
+                    ? "Failed"
+                    : "Transcribing"}
+              </span>
+            ) : null}
             {file.folder ? (
               <>
                 <span
@@ -586,6 +616,9 @@ export function LibraryApp() {
     "loading",
   );
   const [files, setFiles] = useState<StoredFile[]>([]);
+  const [transcriptions, setTranscriptions] = useState<
+    Record<string, TranscriptionRecord>
+  >({});
   const [storage, setStorage] = useState<StorageInfo | null>(null);
   const [fetchedAt, setFetchedAt] = useState<string | null>(null);
   const [error, setError] = useState<ErrorInfo | null>(null);
@@ -599,6 +632,16 @@ export function LibraryApp() {
 
   const searchRef = useRef<HTMLInputElement>(null);
   const deferredQuery = useDeferredValue(query);
+
+  const handleTranscriptionChange = useCallback(
+    (record: TranscriptionRecord) => {
+      setTranscriptions((current) => ({
+        ...current,
+        [record.key]: record,
+      }));
+    },
+    [],
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -620,6 +663,7 @@ export function LibraryApp() {
         }
 
         setFiles(payload.files);
+        setTranscriptions(payload.transcriptions);
         setStorage(payload.storage);
         setFetchedAt(payload.fetchedAt);
         setError(null);
@@ -1125,6 +1169,7 @@ export function LibraryApp() {
                             file={file}
                             index={index}
                             selected={selectedKey === file.key}
+                            transcription={transcriptions[file.key]}
                             onSelect={setSelectedKey}
                           />
                         ))}
@@ -1209,6 +1254,8 @@ export function LibraryApp() {
           key={selectedFile.key}
           file={selectedFile}
           storage={storage}
+          transcription={transcriptions[selectedFile.key] ?? null}
+          onTranscriptionChange={handleTranscriptionChange}
           onClose={() => setSelectedKey(null)}
         />
       ) : null}
