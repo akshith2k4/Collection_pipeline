@@ -37,6 +37,7 @@ import {
   pluralize,
 } from "@/lib/format";
 import {
+  collectorNameFromFolder,
   formatRecordingDateTime,
   parseRecording,
 } from "@/lib/recording";
@@ -298,7 +299,8 @@ function FileRow({
   onSelect,
 }: FileRowProps) {
   const recording = parseRecording(file.name);
-  const showPhone = Boolean(recording.contactName && recording.phoneNumber);
+  const collectorName =
+    collectorNameFromFolder(file.folder) ?? "Unassigned";
   const timingLabel = recording.recordedAt
     ? formatRecordingDateTime(recording.recordedAt)
     : formatRelative(file.lastModified);
@@ -331,29 +333,16 @@ function FileRow({
             {recording.title}
           </span>
           <span className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
-            {showPhone && recording.phoneNumber ? (
-              <>
-                <span className="shrink-0 font-mono text-[11px] tracking-tight">
-                  {recording.phoneNumber}
-                </span>
-                <span
-                  aria-hidden="true"
-                  className="hidden text-faint sm:inline"
-                >
-                  ·
-                </span>
-              </>
-            ) : null}
-            <span className="shrink-0 tabular-nums">{timingLabel}</span>
+            <span className="shrink-0 font-medium text-ink-soft">
+              {collectorName}
+            </span>
             <span
               aria-hidden="true"
               className="hidden text-faint sm:inline"
             >
               ·
             </span>
-            <span className="hidden shrink-0 tabular-nums sm:inline">
-              {formatBytes(file.size)}
-            </span>
+            <span className="shrink-0 tabular-nums">{timingLabel}</span>
             {transcription ? (
               <span
                 className={`inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 font-mono text-[9px] font-medium uppercase tracking-[0.1em] ${
@@ -370,19 +359,6 @@ function FileRow({
                     ? "Failed"
                     : "Transcribing"}
               </span>
-            ) : null}
-            {file.folder ? (
-              <>
-                <span
-                  aria-hidden="true"
-                  className="hidden text-faint xl:inline"
-                >
-                  ·
-                </span>
-                <span className="hidden min-w-0 truncate font-mono text-[11px] text-faint xl:inline">
-                  {file.folder}
-                </span>
-              </>
             ) : null}
           </span>
         </span>
@@ -599,7 +575,7 @@ function NoMatches({ onClear }: { onClear: () => void }) {
         No recordings match
       </h3>
       <p className="mt-1.5 max-w-sm text-sm leading-relaxed text-muted">
-        Try a different name or folder, or clear the search to see everything.
+        Try a different user, name, or number, or clear the search to see everything.
       </p>
       <button
         type="button"
@@ -797,11 +773,11 @@ export function LibraryApp() {
       if (tokens.length === 0) return true;
 
       const recording = parseRecording(file.name);
+      const collectorName = collectorNameFromFolder(file.folder) ?? "";
       const haystack = [
         file.name,
-        file.folder,
-        file.key,
         file.extension,
+        collectorName,
         recording.title,
         recording.contactName ?? "",
         recording.phoneNumber ?? "",
@@ -1084,7 +1060,7 @@ export function LibraryApp() {
                               }
                             }
                           }}
-                          placeholder="Search name, number, or folder..."
+                          placeholder="Search by user, name, or number..."
                           aria-label="Search recordings"
                           autoComplete="off"
                           spellCheck={false}

@@ -21,6 +21,7 @@ import {
   formatStorageClass,
 } from "@/lib/format";
 import {
+  collectorNameFromFolder,
   formatRecordingDateTime,
   parseRecording,
 } from "@/lib/recording";
@@ -87,6 +88,8 @@ export function FileInspector({
   const dialogRef = useRef<HTMLElement>(null);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const recording = parseRecording(file.name);
+  const collectorName =
+    collectorNameFromFolder(file.folder) ?? "Unassigned";
   const recordedAtLabel = recording.recordedAt
     ? formatRecordingDateTime(recording.recordedAt)
     : null;
@@ -663,6 +666,7 @@ export function FileInspector({
                 Details
               </h3>
               <dl className="mt-2.5 divide-y divide-line overflow-hidden rounded-2xl border border-line bg-bg">
+                <MetaRow label="User">{collectorName}</MetaRow>
                 {recordedAtLabel ? (
                   <MetaRow label="Call time">{recordedAtLabel}</MetaRow>
                 ) : null}
@@ -679,11 +683,6 @@ export function FileInspector({
                 <MetaRow label="Original file">
                   <span className="break-all font-mono text-[11px] font-normal text-ink-soft">
                     {file.name}
-                  </span>
-                </MetaRow>
-                <MetaRow label="Folder">
-                  <span className="break-all font-mono text-[11px] font-normal text-ink-soft">
-                    {file.folder || "Bucket root"}
                   </span>
                 </MetaRow>
                 <MetaRow label="Storage class">

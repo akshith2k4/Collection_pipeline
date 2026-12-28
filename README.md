@@ -111,7 +111,7 @@ If the bucket uses SSE-KMS, also allow `kms:Decrypt` for the relevant key. No wr
 
 ## Recording names
 
-Files named like `Contact(00918341582042)_20261226095132.mp3` display as the contact name, the phone number formatted with its country code, and the call date and time on the interface. Samsung call recordings such as `Call recording Sai Fabric Care Laundry_261228_155700.m4a` and `Rahul Kumar-2612281521.awb` are also decoded into contact, number, and call time. Unnamed callers display their formatted number instead. Unrecognized filenames fall back to the filename without its extension. The original filename stays visible in recording details and is kept for downloads.
+Files named like `Contact(00918341582042)_20261226095132.mp3` display as the contact name, the phone number formatted with its country code, and the call date and time on the interface. Samsung call recordings such as `Call recording Sai Fabric Care Laundry_261228_155700.m4a` and `Rahul Kumar-2612281521.awb` are also decoded into contact, number, and call time. When recordings are uploaded under a per-collector S3 folder (for example `Ravi/recording.mp3`), the folder name is shown as the collector/User. Unnamed callers display their formatted number instead. Unrecognized filenames fall back to the filename without its extension. The original filename stays visible in recording details and is kept for downloads.
 
 ## Supported audio formats
 

@@ -243,3 +243,8 @@ export function parseRecording(name: string): RecordingMetadata {
 export function formatRecordingDateTime(date: Date): string {
   return RECORDING_DATE_FORMATTER.format(date);
 }
+
+export function collectorNameFromFolder(folder: string): string | null {
+  const segments = folder.split("/").filter(Boolean);
+  return segments.length > 0 ? segments[segments.length - 1] : null;
+}
