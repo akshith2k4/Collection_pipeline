@@ -54,6 +54,8 @@ import type {
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
 type PageSize = (typeof PAGE_SIZE_OPTIONS)[number];
 const DEFAULT_PAGE_SIZE: PageSize = 10;
+const ALL_COLLECTORS = "all";
+const UNASSIGNED_COLLECTOR = "__unassigned__";
 
 type SortKey = "newest" | "oldest" | "name" | "size";
 
@@ -166,6 +168,18 @@ function toErrorInfo(error: unknown): ErrorInfo {
 function timestamp(iso: string): number {
   const value = Date.parse(iso);
   return Number.isFinite(value) ? value : 0;
+}
+
+function recordingDateKey(
+  file: StoredFile,
+  recordedAt: Date | null,
+): string {
+  if (recordedAt) return recordedAt.toISOString().slice(0, 10);
+
+  const modified = Date.parse(file.lastModified);
+  return Number.isFinite(modified)
+    ? new Date(modified).toISOString().slice(0, 10)
+    : "";
 }
 
 interface SidebarProps {
@@ -575,7 +589,7 @@ function NoMatches({ onClear }: { onClear: () => void }) {
         No recordings match
       </h3>
       <p className="mt-1.5 max-w-sm text-sm leading-relaxed text-muted">
-        Try a different user, name, or number, or clear the search to see everything.
+        Try a different user, name, number, or date, or clear the filters to see everything.
       </p>
       <button
         type="button"
@@ -604,6 +618,9 @@ export function LibraryApp() {
   const [reloadKey, setReloadKey] = useState(0);
 
   const [query, setQuery] = useState("");
+  const [collectorFilter, setCollectorFilter] = useState(ALL_COLLECTORS);
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
   const [sort, setSort] = useState<SortKey>("newest");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<PageSize>(DEFAULT_PAGE_SIZE);
@@ -738,8 +755,31 @@ export function LibraryApp() {
     setPage(1);
   }
 
+  function changeCollectorFilter(next: string) {
+    setCollectorFilter(next);
+    setPage(1);
+  }
+
+  function changeFromDate(next: string) {
+    setFromDate(next);
+    setPage(1);
+  }
+
+  function changeToDate(next: string) {
+    setToDate(next);
+    setPage(1);
+  }
+
   function clearSearch() {
     setQuery("");
+    setPage(1);
+  }
+
+  function clearFilters() {
+    setQuery("");
+    setCollectorFilter(ALL_COLLECTORS);
+    setFromDate("");
+    setToDate("");
     setPage(1);
   }
 
@@ -762,6 +802,27 @@ export function LibraryApp() {
     };
   }, [files]);
 
+  const collectorOptions = useMemo(() => {
+    const names = new Set<string>();
+    let hasUnassigned = false;
+
+    for (const file of files) {
+      const name = collectorNameFromFolder(file.folder);
+      if (name) names.add(name);
+      else hasUnassigned = true;
+    }
+
+    return {
+      names: Array.from(names).sort((first, second) =>
+        first.localeCompare(second, undefined, {
+          sensitivity: "base",
+          numeric: true,
+        }),
+      ),
+      hasUnassigned,
+    };
+  }, [files]);
+
   const filteredFiles = useMemo(() => {
     const tokens = deferredQuery
       .trim()
@@ -770,14 +831,28 @@ export function LibraryApp() {
       .filter(Boolean);
 
     return files.filter((file) => {
+      const recording = parseRecording(file.name);
+      const collectorName = collectorNameFromFolder(file.folder);
+
+      if (
+        collectorFilter !== ALL_COLLECTORS &&
+        (collectorFilter === UNASSIGNED_COLLECTOR
+          ? Boolean(collectorName)
+          : collectorName !== collectorFilter)
+      ) {
+        return false;
+      }
+
+      const dateKey = recordingDateKey(file, recording.recordedAt);
+      if (fromDate && (!dateKey || dateKey < fromDate)) return false;
+      if (toDate && (!dateKey || dateKey > toDate)) return false;
+
       if (tokens.length === 0) return true;
 
-      const recording = parseRecording(file.name);
-      const collectorName = collectorNameFromFolder(file.folder) ?? "";
       const haystack = [
         file.name,
         file.extension,
-        collectorName,
+        collectorName ?? "",
         recording.title,
         recording.contactName ?? "",
         recording.phoneNumber ?? "",
@@ -791,7 +866,7 @@ export function LibraryApp() {
 
       return tokens.every((token) => haystack.includes(token));
     });
-  }, [files, deferredQuery]);
+  }, [collectorFilter, deferredQuery, files, fromDate, toDate]);
 
   const sortedFiles = useMemo(() => {
     const next = filteredFiles.map((file) => ({
@@ -871,7 +946,11 @@ export function LibraryApp() {
   const startIndex =
     sortedFiles.length === 0 ? 0 : (currentPage - 1) * pageSize + 1;
   const endIndex = Math.min(currentPage * pageSize, sortedFiles.length);
-  const hasActiveFilters = query.trim().length > 0;
+  const hasActiveFilters =
+    query.trim().length > 0 ||
+    collectorFilter !== ALL_COLLECTORS ||
+    Boolean(fromDate) ||
+    Boolean(toDate);
   const isBusy = refreshing || status === "loading";
 
   const resultLabel =
@@ -1121,6 +1200,75 @@ export function LibraryApp() {
                       </div>
                     </div>
 
+                    <div className="mt-3 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-end">
+                      <div className="relative min-w-0 sm:w-[13rem]">
+                        <label htmlFor="collector-filter" className="sr-only">
+                          Filter by user
+                        </label>
+                        <select
+                          id="collector-filter"
+                          value={collectorFilter}
+                          onChange={(event) =>
+                            changeCollectorFilter(event.target.value)
+                          }
+                          className="h-10 w-full appearance-none rounded-xl border border-line bg-bg pl-3 pr-8 text-xs font-medium text-ink-soft transition hover:border-line-strong focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/15"
+                        >
+                          <option value={ALL_COLLECTORS}>All users</option>
+                          {collectorOptions.names.map((name) => (
+                            <option key={name} value={name}>
+                              {name}
+                            </option>
+                          ))}
+                          {collectorOptions.hasUnassigned ? (
+                            <option value={UNASSIGNED_COLLECTOR}>
+                              Unassigned
+                            </option>
+                          ) : null}
+                        </select>
+                        <CaretDown
+                          size={12}
+                          weight="bold"
+                          aria-hidden="true"
+                          className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted"
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label
+                          htmlFor="from-date"
+                          className="flex items-center gap-1.5 text-xs text-muted"
+                        >
+                          <span>From</span>
+                          <input
+                            id="from-date"
+                            type="date"
+                            value={fromDate}
+                            max={toDate || undefined}
+                            onChange={(event) =>
+                              changeFromDate(event.target.value)
+                            }
+                            className="h-10 rounded-xl border border-line bg-bg px-2.5 text-xs text-ink-soft transition hover:border-line-strong focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/15"
+                          />
+                        </label>
+                        <label
+                          htmlFor="to-date"
+                          className="flex items-center gap-1.5 text-xs text-muted"
+                        >
+                          <span>To</span>
+                          <input
+                            id="to-date"
+                            type="date"
+                            value={toDate}
+                            min={fromDate || undefined}
+                            onChange={(event) =>
+                              changeToDate(event.target.value)
+                            }
+                            className="h-10 rounded-xl border border-line bg-bg px-2.5 text-xs text-ink-soft transition hover:border-line-strong focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/15"
+                          />
+                        </label>
+                      </div>
+                    </div>
+
                     <div className="mt-3 flex items-center justify-between gap-3">
                       <p
                         aria-live="polite"
@@ -1132,18 +1280,18 @@ export function LibraryApp() {
                       {hasActiveFilters ? (
                         <button
                           type="button"
-                          onClick={clearSearch}
+                          onClick={clearFilters}
                           className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-accent transition-colors hover:text-accent-hover"
                         >
                           <X size={12} weight="bold" aria-hidden="true" />
-                          Clear search
+                          Clear filters
                         </button>
                       ) : null}
                     </div>
                   </div>
 
                   {sortedFiles.length === 0 ? (
-                    <NoMatches onClear={clearSearch} />
+                    <NoMatches onClear={clearFilters} />
                   ) : (
                     <>
                       <ul className="divide-y divide-line">
