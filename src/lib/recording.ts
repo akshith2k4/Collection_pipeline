@@ -1,5 +1,8 @@
 const RECORDING_PATTERN = /^(.*?)\s*\(([^()]+)\)\s*_(\d{14})$/;
 const TIMESTAMP_PATTERN = /^(.*?)[_\s-](\d{14})$/;
+const SAMSUNG_CALL_PATTERN =
+  /^Call recording\s+(.+?)_(\d{6})_(\d{6})(?:\s*\(\d+\))?$/i;
+const SAMSUNG_SHORT_PATTERN = /^(.+?)-(\d{6})(\d{4})(?:-\d+)?$/;
 const PHONE_CHARACTERS = /^\+?[\d\s().-]+$/;
 
 const RECORDING_DATE_FORMATTER = new Intl.DateTimeFormat("en-US", {
@@ -24,16 +27,14 @@ function stripExtension(name: string): string {
   return dot > 0 ? name.slice(0, dot) : name;
 }
 
-function parseTimestamp(value: string): Date | null {
-  if (!/^\d{14}$/.test(value)) return null;
-
-  const year = Number(value.slice(0, 4));
-  const month = Number(value.slice(4, 6));
-  const day = Number(value.slice(6, 8));
-  const hour = Number(value.slice(8, 10));
-  const minute = Number(value.slice(10, 12));
-  const second = Number(value.slice(12, 14));
-
+function buildTimestamp(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  second: number,
+): Date | null {
   if (
     year < 2000 ||
     year > 2100 ||
@@ -64,6 +65,39 @@ function parseTimestamp(value: string): Date | null {
   }
 
   return date;
+}
+
+function parseTimestamp(value: string): Date | null {
+  if (!/^\d{14}$/.test(value)) return null;
+
+  return buildTimestamp(
+    Number(value.slice(0, 4)),
+    Number(value.slice(4, 6)),
+    Number(value.slice(6, 8)),
+    Number(value.slice(8, 10)),
+    Number(value.slice(10, 12)),
+    Number(value.slice(12, 14)),
+  );
+}
+
+function parseSamsungTimestamp(
+  value: string,
+  includeSeconds: boolean,
+): Date | null {
+  const pattern = includeSeconds
+    ? /^(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/
+    : /^(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/;
+  const matched = value.match(pattern);
+  if (!matched) return null;
+
+  return buildTimestamp(
+    2000 + Number(matched[1]),
+    Number(matched[2]),
+    Number(matched[3]),
+    Number(matched[4]),
+    Number(matched[5]),
+    includeSeconds ? Number(matched[6]) : 0,
+  );
 }
 
 function formatInternationalPhone(digits: string): string {
@@ -115,6 +149,30 @@ function isPhoneLike(label: string): boolean {
   return /^[\d\s().+-]+$/.test(label) && label.replace(/\D/g, "").length >= 5;
 }
 
+function parseSamsungRecording(
+  rawContact: string,
+  recordedAt: Date,
+  fallback: string,
+): RecordingMetadata {
+  const contact = rawContact.trim();
+  const phone = parsePhone(contact);
+  const contactName = contact && !isPhoneLike(contact) ? contact : null;
+  const phoneNumber =
+    phone?.display ?? (contact && isPhoneLike(contact) ? contact : null);
+
+  return {
+    title: contactName ?? phoneNumber ?? (contact || fallback),
+    contactName,
+    phoneNumber,
+    phoneDigits:
+      phone?.digits ??
+      (contact && isPhoneLike(contact)
+        ? contact.replace(/\D/g, "") || null
+        : null),
+    recordedAt,
+  };
+}
+
 export function parseRecording(name: string): RecordingMetadata {
   const base = stripExtension(name);
   const matched = base.match(RECORDING_PATTERN);
@@ -136,6 +194,28 @@ export function parseRecording(name: string): RecordingMetadata {
       phoneDigits: phone?.digits ?? (rawPhone.replace(/\D/g, "") || null),
       recordedAt,
     };
+  }
+
+  const samsungCall = base.match(SAMSUNG_CALL_PATTERN);
+  if (samsungCall) {
+    const recordedAt = parseSamsungTimestamp(
+      `${samsungCall[2]}${samsungCall[3]}`,
+      true,
+    );
+    if (recordedAt) {
+      return parseSamsungRecording(samsungCall[1], recordedAt, base);
+    }
+  }
+
+  const samsungShort = base.match(SAMSUNG_SHORT_PATTERN);
+  if (samsungShort) {
+    const recordedAt = parseSamsungTimestamp(
+      `${samsungShort[2]}${samsungShort[3]}`,
+      false,
+    );
+    if (recordedAt) {
+      return parseSamsungRecording(samsungShort[1], recordedAt, base);
+    }
   }
 
   const stamped = base.match(TIMESTAMP_PATTERN);
